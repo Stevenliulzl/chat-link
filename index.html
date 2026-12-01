@@ -32,16 +32,27 @@ const OWNER = "Stevenliulzl", REPO = "chat-link";
 const $ = (id) => document.getElementById(id);
 const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 
-async function loadLink() {
-  // 优先读 GitHub API（更新最及时），失败再读 Pages 上的文件
-  try {
-    const r = await fetch(`https://api.github.com/repos/${OWNER}/${REPO}/contents/link.json?t=${Date.now()}`,
-      { headers: { Accept: "application/vnd.github.raw+json" }, cache: "no-store" });
-    if (r.ok) return await r.json();
-  } catch {}
-  const r = await fetch(`link.json?t=${Date.now()}`, { cache: "no-store" });
-  if (!r.ok) throw new Error("读取入口信息失败");
+async function fetchJson(url, opts) {
+  const r = await fetch(url, { cache: "no-store", ...opts });
+  if (!r.ok) throw new Error("HTTP " + r.status);
   return await r.json();
+}
+async function loadLink() {
+  // 同时读两个来源（raw 文件和 Pages），取更新时间最新的那个
+  const sources = [
+    fetchJson(`https://raw.githubusercontent.com/${OWNER}/${REPO}/main/link.json?t=${Date.now()}`),
+    fetchJson(`link.json?t=${Date.now()}`),
+  ];
+  const results = (await Promise.allSettled(sources)).filter(r => r.status === "fulfilled").map(r => r.value);
+  if (!results.length) throw new Error("读取入口信息失败，请检查网络");
+  results.sort((a, b) => String(b.updated || "").localeCompare(String(a.updated || "")));
+  return results[0];
+}
+async function alive(url) {
+  try {
+    const r = await fetch(url + "/api/ping?t=" + Date.now(), { cache: "no-store", signal: AbortSignal.timeout(10000) });
+    return r.ok;
+  } catch { return false; }
 }
 
 async function decrypt(data, password) {
@@ -53,16 +64,35 @@ async function decrypt(data, password) {
   return new TextDecoder().decode(plain);
 }
 
-async function go(password) {
+async function go(password, tries = 0) {
   $("msg").textContent = "正在获取最新网址…";
   let data;
   try { data = await loadLink(); } catch (e) { $("msg").textContent = e.message; return; }
   if (data.updated) $("updated").textContent = "网址更新时间：" + new Date(data.updated).toLocaleString();
-  if (!data.ct) { $("msg").textContent = "聊天服务还没有启动（电脑上的程序没在运行）"; return; }
+  if (!data.ct) {
+    // 服务正在重连或没启动：每 15 秒自动再查一次，最多 4 分钟
+    if (tries < 16) {
+      $("msg").textContent = "聊天服务正在连接中，请稍等（会自动刷新）…";
+      setTimeout(() => go(password, tries + 1), 15000);
+    } else {
+      $("msg").textContent = "聊天服务没有在运行，请检查电脑上的程序";
+    }
+    return;
+  }
   let url;
   try { url = await decrypt(data, password); }
   catch { $("msg").textContent = "密码不对"; localStorage.removeItem("relay_pw"); return; }
   if ($("remember").checked) localStorage.setItem("relay_pw", password);
+  $("msg").textContent = "正在检查聊天服务是否在线…";
+  if (!(await alive(url))) {
+    if (tries < 16) {
+      $("msg").textContent = "聊天服务暂时连不上，正在等待自动重连（会自动刷新）…";
+      setTimeout(() => go(password, tries + 1), 15000);
+    } else {
+      $("msg").textContent = "聊天服务连不上，请检查电脑上的程序是否在运行";
+    }
+    return;
+  }
   $("msg").textContent = "正在跳转…";
   location.replace(url + "#pw=" + encodeURIComponent(password));
 }
