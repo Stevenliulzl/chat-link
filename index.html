@@ -93,11 +93,9 @@ async function go(password, tries = 0) {
     }
     return;
   }
-  // 用普通链接跳转，location.replace 在某些浏览器里会丢掉 # 后面的密码
+  // 用查询参数带密码跳转：# 后面的内容在跨站跳转时容易丢失，? 参数不会
   $("msg").textContent = "正在跳转…";
-  const a = document.createElement("a");
-  a.href = url + "#pw=" + encodeURIComponent(password);
-  a.click();
+  location.href = url + "?pw=" + encodeURIComponent(password);
 }
 
 $("go").onclick = () => go($("pw").value.trim());
