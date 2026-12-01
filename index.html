@@ -93,8 +93,11 @@ async function go(password, tries = 0) {
     }
     return;
   }
+  // 用普通链接跳转，location.replace 在某些浏览器里会丢掉 # 后面的密码
   $("msg").textContent = "正在跳转…";
-  location.replace(url + "#pw=" + encodeURIComponent(password));
+  const a = document.createElement("a");
+  a.href = url + "#pw=" + encodeURIComponent(password);
+  a.click();
 }
 
 $("go").onclick = () => go($("pw").value.trim());
