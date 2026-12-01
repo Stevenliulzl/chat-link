@@ -46,6 +46,13 @@
   .conv .d { font-size:12px; color:var(--muted); }
   .conv .x { border:0; background:none; color:var(--muted); font-size:15px; padding:2px 6px; }
   .empty { color:var(--muted); font-size:13px; text-align:center; padding:24px 10px; }
+  /* 附件 */
+  #attachBtn { border:1px solid var(--line); background:#fff; border-radius:12px; font-size:18px; line-height:1; padding:0 12px; }
+  #attachBar { display:flex; flex-wrap:wrap; gap:8px; padding:8px 12px 0; }
+  #attachBar:empty { display:none; }
+  .chip { display:inline-flex; align-items:center; gap:4px; background:#fff; border:1px solid var(--line); border-radius:20px; padding:4px 10px; font-size:13px; max-width:100%; }
+  .chip span.n { max-width:180px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .chip b { color:var(--muted); cursor:pointer; font-weight:400; }
 </style>
 </head>
 <body>
@@ -56,7 +63,11 @@
     <button id="clear" type="button">新对话</button>
   </header>
   <div id="list"><div class="hint">有什么想聊的？</div></div>
+  <div id="attachBar"></div>
   <form id="f">
+    <button id="attachBtn" type="button" title="上传文件或图片">📎</button>
+    <input id="file" type="file" multiple hidden
+      accept="image/*,.pdf,.txt,.md,.json,.csv,.log,.js,.ts,.py,.html,.css,.xml,.yaml,.yml,.sh,.ini,.conf" />
     <textarea id="input" rows="1" placeholder="输入消息，回车发送（Shift+回车换行）"></textarea>
     <button id="send" type="submit">发送</button>
   </form>
@@ -222,7 +233,18 @@ $("go").onclick = async () => {
 $("pw").onkeydown = (e) => { if (e.key === "Enter") $("go").click(); };
 
 // —— 聊天 ——
-function textOf(c) { return typeof c === "string" ? c : c.filter(b => b.type === "text").map(b => b.text).join(""); }
+function textOf(c) {
+  if (typeof c === "string") return c;
+  return c.map((b) => {
+    if (b.type === "text") {
+      // 文件内容块首行是"【文件 xxx】"，气泡里只显示这一行，避免整份文件刷屏
+      return /^【文件 /.test(b.text) ? b.text.split("\n")[0] : b.text;
+    }
+    if (b.type === "image") return "🖼 [图片]";
+    if (b.type === "document") return "📄 [文件]";
+    return "";
+  }).filter(Boolean).join("\n");
+}
 function bubble(role, text) {
   const h = document.querySelector(".hint"); if (h) h.remove();
   const d = document.createElement("div");
@@ -238,6 +260,63 @@ $("input").addEventListener("input", (e) => { e.target.style.height = "auto"; e.
 $("input").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("f").requestSubmit(); }
 });
+
+// —— 上传文件 / 图片 ——
+let attachments = [];           // [{ name, block, isImage }]
+const MAX_FILE = 15 * 1024 * 1024;   // 单个文件上限 15MB
+const MAX_ATTACH = 5;
+const TEXT_EXT = /\.(txt|md|markdown|json|csv|log|js|mjs|ts|tsx|jsx|py|html|htm|css|xml|yaml|yml|sh|ini|conf|toml|sql|java|c|cpp|h|go|rs)$/i;
+
+$("attachBtn").onclick = () => $("file").click();
+$("file").onchange = async (e) => {
+  for (const f of e.target.files) {
+    if (attachments.length >= MAX_ATTACH) { alert("最多 " + MAX_ATTACH + " 个附件"); break; }
+    if (f.size > MAX_FILE) { alert(f.name + " 超过 15MB，无法上传"); continue; }
+    const block = await fileToBlock(f);
+    if (!block) { alert(f.name + "：暂不支持这种文件类型"); continue; }
+    attachments.push({ name: f.name, block, isImage: f.type.startsWith("image/") });
+  }
+  e.target.value = "";
+  renderAttach();
+};
+function fileToBase64(f) {
+  return new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(String(r.result).split(",")[1] || "");
+    r.onerror = rej;
+    r.readAsDataURL(f);
+  });
+}
+async function fileToBlock(f) {
+  const type = f.type || "";
+  if (type.startsWith("image/")) {
+    return { type: "image", source: { type: "base64", media_type: type, data: await fileToBase64(f) } };
+  }
+  if (type === "application/pdf" || /\.pdf$/i.test(f.name)) {
+    return { type: "document", source: { type: "base64", media_type: "application/pdf", data: await fileToBase64(f) } };
+  }
+  if (type.startsWith("text/") || TEXT_EXT.test(f.name)) {
+    let text = await f.text();
+    if (text.length > 200000) text = text.slice(0, 200000) + "\n…（内容过长，已截断）";
+    return { type: "text", text: `【文件 ${f.name}】\n${text}` };
+  }
+  return null;
+}
+function renderAttach() {
+  const bar = $("attachBar");
+  bar.innerHTML = "";
+  attachments.forEach((a, i) => {
+    const chip = document.createElement("span");
+    chip.className = "chip";
+    const n = document.createElement("span");
+    n.className = "n"; n.textContent = (a.isImage ? "🖼 " : "📄 ") + a.name;
+    const x = document.createElement("b");
+    x.textContent = "×";
+    x.onclick = () => { attachments.splice(i, 1); renderAttach(); };
+    chip.append(n, x);
+    bar.appendChild(chip);
+  });
+}
 
 async function sendOnce(messages) {
   const r = await fetch(base + "/api/chat", {
@@ -261,11 +340,20 @@ async function refreshBase() {
 $("f").onsubmit = async (e) => {
   e.preventDefault();
   const text = $("input").value.trim();
-  if (!text || busy) return;
+  if ((!text && !attachments.length) || busy) return;
   busy = true; $("send").disabled = true;
   $("input").value = ""; $("input").style.height = "auto";
-  history.push({ role: "user", content: text }); save();
-  bubble("user", text);
+  let userContent;
+  if (attachments.length) {
+    const blocks = attachments.map((a) => a.block);
+    if (text) blocks.push({ type: "text", text });
+    userContent = blocks;
+  } else {
+    userContent = text;
+  }
+  attachments = []; renderAttach();
+  history.push({ role: "user", content: userContent }); save();
+  bubble("user", textOf(userContent) || "（附件）");
   const out = bubble("assistant", "…");
   let shown = "", done = false;
   try {
