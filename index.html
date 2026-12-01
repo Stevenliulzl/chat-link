@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="robots" content="noindex" />
+<title>聊天入口</title>
+<style>
+  html, body { margin:0; height:100%; background:#f6f5f1; color:#1f1e1c;
+    font: 16px/1.6 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; }
+  .wrap { min-height:100%; display:flex; align-items:center; justify-content:center; }
+  .card { background:#fff; border:1px solid #e6e3dc; border-radius:16px; padding:24px; width:300px; display:flex; flex-direction:column; gap:12px; }
+  input { padding:10px 12px; border:1px solid #e6e3dc; border-radius:10px; font:inherit; }
+  button { padding:10px; border:0; border-radius:10px; background:#c96442; color:#fff; font:inherit; }
+  label { font-size:14px; color:#8a877f; }
+  #msg { font-size:14px; color:#b3261e; min-height:1.2em; }
+  #updated { font-size:12px; color:#8a877f; }
+</style>
+</head>
+<body>
+<div class="wrap"><div class="card">
+  <b>请输入入口密码</b>
+  <input id="pw" type="password" autocomplete="current-password" />
+  <label><input id="remember" type="checkbox" checked /> 在这台设备上记住密码</label>
+  <button id="go">进入聊天</button>
+  <div id="msg"></div>
+  <div id="updated"></div>
+</div></div>
+<script>
+// 真实聊天网址经过密码加密（PBKDF2 + AES-GCM）后存放在 link.json，页面源码里看不到。
+const OWNER = "Stevenliulzl", REPO = "chat-link";
+const $ = (id) => document.getElementById(id);
+const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+
+async function loadLink() {
+  // 优先读 GitHub API（更新最及时），失败再读 Pages 上的文件
+  try {
+    const r = await fetch(`https://api.github.com/repos/${OWNER}/${REPO}/contents/link.json?t=${Date.now()}`,
+      { headers: { Accept: "application/vnd.github.raw+json" }, cache: "no-store" });
+    if (r.ok) return await r.json();
+  } catch {}
+  const r = await fetch(`link.json?t=${Date.now()}`, { cache: "no-store" });
+  if (!r.ok) throw new Error("读取入口信息失败");
+  return await r.json();
+}
+
+async function decrypt(data, password) {
+  const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveKey"]);
+  const key = await crypto.subtle.deriveKey(
+    { name: "PBKDF2", salt: b64(data.salt), iterations: data.iter, hash: "SHA-256" },
+    base, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+  const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64(data.iv) }, key, b64(data.ct));
+  return new TextDecoder().decode(plain);
+}
+
+async function go(password) {
+  $("msg").textContent = "正在获取最新网址…";
+  let data;
+  try { data = await loadLink(); } catch (e) { $("msg").textContent = e.message; return; }
+  if (data.updated) $("updated").textContent = "网址更新时间：" + new Date(data.updated).toLocaleString();
+  if (!data.ct) { $("msg").textContent = "聊天服务还没有启动（电脑上的程序没在运行）"; return; }
+  let url;
+  try { url = await decrypt(data, password); }
+  catch { $("msg").textContent = "密码不对"; localStorage.removeItem("relay_pw"); return; }
+  if ($("remember").checked) localStorage.setItem("relay_pw", password);
+  $("msg").textContent = "正在跳转…";
+  location.replace(url);
+}
+
+$("go").onclick = () => go($("pw").value);
+$("pw").onkeydown = (e) => { if (e.key === "Enter") $("go").click(); };
+const saved = localStorage.getItem("relay_pw");
+if (saved) { $("pw").value = saved; go(saved); }
+</script>
+</body>
+</html>
