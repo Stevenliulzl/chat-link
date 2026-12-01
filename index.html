@@ -64,10 +64,10 @@ async function go(password) {
   catch { $("msg").textContent = "密码不对"; localStorage.removeItem("relay_pw"); return; }
   if ($("remember").checked) localStorage.setItem("relay_pw", password);
   $("msg").textContent = "正在跳转…";
-  location.replace(url);
+  location.replace(url + "#pw=" + encodeURIComponent(password));
 }
 
-$("go").onclick = () => go($("pw").value);
+$("go").onclick = () => go($("pw").value.trim());
 $("pw").onkeydown = (e) => { if (e.key === "Enter") $("go").click(); };
 const saved = localStorage.getItem("relay_pw");
 if (saved) { $("pw").value = saved; go(saved); }
